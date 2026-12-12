@@ -1,0 +1,74 @@
+{
+  "login": "Techsuitadmin",
+  "display_name": "Lior Refael",
+  "role": "Founder \u00b7 Managed IT, security & AI-built products",
+  "tagline": "// MANAGED IT \u00b7 SECURITY \u00b7 AI PRODUCTS",
+  "exclude_repos": [
+    "Techsuitadmin/Techsuitadmin"
+  ],
+  "exclude_forks": true,
+  "ai_identities": [
+    "gpt-engineer-app",
+    "lovable",
+    "claude",
+    "noreply@anthropic.com",
+    "cursor",
+    "v0",
+    "vercel"
+  ],
+  "hidden_languages": [
+    "Jupyter Notebook",
+    "XSLT",
+    "NSIS",
+    "Batchfile",
+    "Cython",
+    "Dockerfile",
+    "Makefile",
+    "Procfile"
+  ],
+  "focus_areas": [
+    {
+      "title": "Security tooling",
+      "blurb": "Phishing simulation, compliance, SOC dashboards",
+      "rule": "name",
+      "keywords": [
+        "shield",
+        "secur",
+        "soc",
+        "phish",
+        "guard"
+      ]
+    },
+    {
+      "title": "AI & automation",
+      "blurb": "Agents, document automation, LLM workflows",
+      "rule": "ai"
+    },
+    {
+      "title": "Client web apps",
+      "blurb": "Portals, ERPs and booking systems for SMB clients",
+      "rule": "not_owned"
+    },
+    {
+      "title": "Prototypes & labs",
+      "blurb": "POCs and fast experiments",
+      "rule": "name_or_small",
+      "keywords": [
+        "poc",
+        "test",
+        "demo",
+        "lab",
+        "spark",
+        "hub"
+      ],
+      "max_commits": 250
+    },
+    {
+      "title": "Web products",
+      "blurb": "Business sites and SaaS front-ends",
+      "rule": "rest"
+    }
+  ],
+  "_identities_note": "Your own author names/emails (and people to ignore) come from the PROFILE_IDENTITIES secret, as JSON: {\"me\": [...], \"ignore\": [...]}. Kept out of this public file on purpose.",
+  "timezone": "Asia/Jerusalem"
+}

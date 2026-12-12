@@ -1,0 +1,45 @@
+name: Refresh profile stats
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # daily, 03:17 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["scripts/**", ".github/workflows/profile-stats.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-stats
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Collect stats and render SVGs
+        env:
+          # Classic PAT with the `repo` scope (needed to read private repos in
+          # your account and in any organization you belong to). Never written to the repo.
+          PROFILE_STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
+          # JSON {"me": [...], "ignore": [...]}: your commit author names/emails, kept private
+          PROFILE_IDENTITIES: ${{ secrets.PROFILE_IDENTITIES }}
+        run: |
+          if [ -z "$PROFILE_STATS_TOKEN" ]; then
+            echo "::error::Add a PROFILE_STATS_TOKEN secret (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          python scripts/build_profile_stats.py --data "$RUNNER_TEMP/stats.json" --workdir "$RUNNER_TEMP/clones"
+      - name: Commit updated cards
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/*.svg
+          git diff --cached --quiet || git commit -m "chore: refresh profile stats"
+          git push
