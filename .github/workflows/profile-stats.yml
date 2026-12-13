@@ -28,7 +28,7 @@ jobs:
           # Classic PAT with the `repo` scope (needed to read private repos in
           # your account and in any organization you belong to). Never written to the repo.
           PROFILE_STATS_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN }}
-          # JSON {"me": [...], "ignore": [...]}: your commit author names/emails, kept private
+          # JSON {"me": [...], "logins": [...], "ignore": [...]}: your author names/emails and extra logins, kept private
           PROFILE_IDENTITIES: ${{ secrets.PROFILE_IDENTITIES }}
         run: |
           if [ -z "$PROFILE_STATS_TOKEN" ]; then
