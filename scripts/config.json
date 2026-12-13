@@ -61,7 +61,7 @@
         "spark",
         "hub"
       ],
-      "max_commits": 250
+      "max_commits": 20
     },
     {
       "title": "Web products",
@@ -69,6 +69,7 @@
       "rule": "rest"
     }
   ],
-  "_identities_note": "Your own author names/emails (and people to ignore) come from the PROFILE_IDENTITIES secret, as JSON: {\"me\": [...], \"ignore\": [...]}. Kept out of this public file on purpose.",
-  "timezone": "Asia/Jerusalem"
+  "_identities_note": "Your own commit author names/emails, extra GitHub logins whose PRs are yours, and people to ignore come from the PROFILE_IDENTITIES secret, as JSON: {\"me\": [...], \"logins\": [...], \"ignore\": [...]}. Kept out of this public file on purpose. Bot-authored commits (Lovable, Claude, Cursor) are not counted unless count_bot_commits is true.",
+  "timezone": "Asia/Jerusalem",
+  "count_bot_commits": false
 }

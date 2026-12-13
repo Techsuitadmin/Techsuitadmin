@@ -55,7 +55,7 @@ def classify(name, email):
     if any(k.lower() in s for k in IDS.get("ignore", [])):
         return None
     if any(k in s for k in CONFIG["ai_identities"]):
-        return "ai"
+        return "ai" if CONFIG.get("count_bot_commits") else None
     if not IDS.get("me") or any(k.lower() in s for k in IDS["me"]):
         return "me"
     return None
@@ -132,12 +132,24 @@ def collect(repos, token, workdir):
                 daily[ts.date().isoformat()][0 if k == "me" else 1] += 1
                 lt = ts.astimezone(TZ)  # bots commit in UTC, so normalise to one zone
                 punch[f"{lt.weekday()}-{lt.hour}"] += 1
+        logins = {CONFIG["login"].lower()} | {l.lower() for l in IDS.get("logins", [])}
+        prs, page = [], 1
+        while True:
+            try:
+                batch = fetch(f"repos/{full}/pulls?state=all&per_page=100&page={page}") or []
+            except Exception:  # noqa: BLE001
+                batch = []
+            prs += [{"created": x["created_at"][:10], "merged": bool(x.get("merged_at")), "state": x["state"]}
+                    for x in batch if (x.get("user") or {}).get("login", "").lower() in logins]
+            if len(batch) < 100:
+                break
+            page += 1
         deps, signals = scan_stack(dest)
         hp = (meta.get("homepage") or "").lower()
         signals += [x for x, k in (("vercel", "vercel.app"), ("netlify", "netlify.app")) if k in hp]
         data.append({
             "repo": full, "owner": full.split("/")[0], "homepage": bool(meta.get("homepage")),
-            "pushed": meta.get("pushed_at"), "langs": langs, "daily": dict(daily), "punch": dict(punch),
+            "pushed": meta.get("pushed_at"), "langs": langs, "daily": dict(daily), "punch": dict(punch), "prs": prs,
             "deps": deps, "signals": signals,
         })
         print(f"{full}: {sum(sum(v) for v in daily.values())} commits", file=sys.stderr)
@@ -195,7 +207,7 @@ def commits_of(r):
 
 def compute(d):
     today = dt.date.fromisoformat(d["generated"])
-    repos = [r for r in d["repos"] if commits_of(r) or r["langs"]]
+    repos = [r for r in d["repos"] if commits_of(r) or r.get("prs")]  # only repos I actually worked in
     hidden = set(CONFIG["hidden_languages"])
 
     share, used_in = collections.Counter(), collections.Counter()
@@ -268,7 +280,11 @@ def compute(d):
             "languages": languages, "cal": cal, "year_total": sum(c[1] for c in year),
             "active_days": sum(1 for c in year if c[1]), "longest": longest, "current": cur, "months": months,
             "all_me": all_me, "all_ai": all_ai, "punch": punch, "areas": areas, "stack": stack,
-            "busiest": max(year, key=lambda c: c[1]) if year else None}
+            "busiest": max(year, key=lambda c: c[1]) if year else None,
+            "prs": sum(len(r.get("prs", [])) for r in repos),
+            "prs_merged": sum(sum(p["merged"] for p in r.get("prs", [])) for r in repos),
+            "prs_open": sum(sum(p["state"] == "open" for p in r.get("prs", [])) for r in repos),
+            "prs_year": sum(1 for r in repos for p in r.get("prs", []) if p["created"] > (today - dt.timedelta(days=365)).isoformat())}
 
 # ============================================================ drawing helpers
 THEMES = {
@@ -313,7 +329,7 @@ def head(title, sub):
 
 
 def fmt(n):
-    return (f"{n/1000:.1f}k".replace(".0k", "k")) if n >= 1000 else str(n)
+    return (f"{n/1000:.1f}k".replace(".0k", "k")) if n >= 10000 else f"{n:,}"
 
 
 def needle_path(scale, ox, oy):
@@ -389,9 +405,9 @@ def card_hero(s, t):
     b.append(f'<text x="{x1}" y="146" font-size="19" class="b">{escape(CONFIG["display_name"])}</text>')
     b.append(f'<text x="{x1}" y="170" font-size="13" class="mu">{escape(CONFIG["role"])}</text>')
     total = s["all_me"] + s["all_ai"]
-    kp = [(fmt(total), "commits shipped", "all-time, all repos"), (str(s["repos"]), "repositories", "public + private"),
+    kp = [(fmt(total), "commits", "authored by me, all-time"), (str(s["prs_merged"]), "pull requests merged", f'of {s["prs"]} opened'),
           (str(s["active_days"]), "active days", "in the last 12 months"),
-          (str(s["live"]), "live deployments", f'{len([l for l in s["languages"] if l[1] >= .005])} languages')]
+          (str(s["repos"]), "repositories", "I've committed to")]
     tx, ty, tw_, th = 548, 26, 152, 84
     for i, (v, lab, sub) in enumerate(kp):
         x = tx + (i % 2) * (tw_ + 12); y = ty + (i // 2) * (th + 12)
@@ -400,7 +416,7 @@ def card_hero(s, t):
                  f'<text x="{x+16}" y="{y+34}" font-size="26" class="b">{v}</text>'
                  f'<text x="{x+16}" y="{y+55}" font-size="12">{lab}</text>'
                  f'<text x="{x+16}" y="{y+71}" font-size="10.5" class="mu">{sub}</text>')
-    b.append(f'<text x="34" y="{H-20}" class="m mu" font-size="10">auto-generated {s["today"].isoformat()} from {s["repos"]} repositories</text>')
+    b.append(f'<text x="34" y="{H-20}" class="m mu" font-size="10">my own commits and PRs only · auto-generated {s["today"].isoformat()}</text>')
     return svg(H, "".join(b), t, f'{CONFIG["display_name"]}: {total} commits across {s["repos"]} repositories')
 
 
@@ -408,14 +424,14 @@ def card_focus(s, t):
     H = 372
     areas = sorted(s["areas"], key=lambda a: -a["commits"])
     total = sum(a["commits"] for a in areas) or 1
-    b = [head("Where my commits go", "Focus areas sized by commits · the line in each tile is weekly commits over the last 6 months")]
+    b = [head("Where my commits go", "Focus areas sized by my commits · the line in each tile is my weekly commits over the last 6 months")]
     tiles = squarify([(a["commits"], (i, a)) for i, a in enumerate(areas)], 32, 82, W - 64, H - 82 - 70)
     # legend with every area, so small tiles still get a label
     lx = 32
     for i, a in enumerate(areas):
         fill = t["tiles"][i % len(t["tiles"])][0]
         lab = f'{a["title"]} {a["commits"]/total*100:.0f}%'.replace(" 0%", " <1%")
-        sub = f'{a["repos"]} repos'
+        sub = f'{a["repos"]} repo' + ("s" if a["repos"] != 1 else "")
         b.append(f'<rect x="{lx}" y="{H-46}" width="12" height="12" rx="3" fill="{fill}"/>'
                  f'<text x="{lx+18}" y="{H-36}" font-size="12">{escape(lab)}</text>'
                  f'<text x="{lx+18}" y="{H-20}" font-size="10.5" class="mu">{sub}</text>')
@@ -449,7 +465,7 @@ def card_focus(s, t):
 def card_stack(s, t):
     """Simple version: the 4 most-used tools per layer as pills, no counts."""
     H = 236
-    b = [head("Tech stack", f"What shows up most across my {s['repos']} repos")]
+    b = [head("Tech stack", f"What shows up most across the {s['repos']} repos I work in")]
     layers = [(l, [n.split(" · ")[0] for n, _ in r[:3]]) for l, r in s["stack"] if r]
     colw = (W - 64) / len(layers)
     for ci, (layer, items) in enumerate(layers):
@@ -472,7 +488,7 @@ def card_languages(s, t):
     other = 1 - sum(l[1] for l in top)
     rows = top + ([("Other", other, 0)] if other > 0.002 else [])
     cols = t["cat"]
-    b = [head("Languages", "Every repo weighs the same, split by its own code mix · 1 square = 1%")]
+    b = [head("Languages", "Repos I've committed to, each weighed the same by its code mix · 1 square = 1%")]
     cells, acc = [], 0.0
     for i, (k, v, n) in enumerate(rows):
         acc += v * 100
@@ -492,18 +508,24 @@ def card_languages(s, t):
                  f'<text x="{lx+160}" y="{y}" font-size="12.5" class="m" text-anchor="end">{v*100:.1f}%</text>')
         if n:
             b.append(f'<text x="{lx+174}" y="{y}" font-size="11" class="mu">in {n} repo{"s" if n != 1 else ""}</text>')
-    tot = (s["all_me"] + s["all_ai"]) or 1
-    ai = s["all_ai"] / tot
+    merged, opened = s["prs_merged"], s["prs_open"]
+    closed = max(0, s["prs"] - merged - opened)
+    tot = s["prs"] or 1
     cx, cy, r1, r0 = W - 118, 176, 72, 50
-    b.append(f'<text x="{cx}" y="92" font-size="12" class="b" text-anchor="middle">How the code gets written</text>')
-    b.append(f'<path d="{arc(cx, cy, r0, r1, 0, 2*math.pi*ai - 1e-6)}" fill="{t["mid"]}"/>')
-    b.append(f'<path d="{arc(cx, cy, r0, r1, 2*math.pi*ai, 2*math.pi - 1e-6)}" fill="{t["gold"]}"/>')
-    b.append(f'<text x="{cx}" y="{cy+4}" font-size="22" class="b" text-anchor="middle">{ai*100:.0f}%</text>'
-             f'<text x="{cx}" y="{cy+21}" font-size="10.5" class="mu" text-anchor="middle">AI-paired</text>')
-    b.append(f'<rect x="{cx-90}" y="{cy+92}" width="9" height="9" rx="2" fill="{t["mid"]}"/>'
-             f'<text x="{cx-76}" y="{cy+100}" font-size="10.5" class="mu">AI pair {fmt(s["all_ai"])}</text>'
-             f'<rect x="{cx+12}" y="{cy+92}" width="9" height="9" rx="2" fill="{t["gold"]}"/>'
-             f'<text x="{cx+26}" y="{cy+100}" font-size="10.5" class="mu">by hand {fmt(s["all_me"])}</text>')
+    b.append(f'<text x="{cx}" y="92" font-size="12" class="b" text-anchor="middle">My pull requests</text>')
+    a0 = 0.0
+    for val, col in ((merged, t["gold"]), (opened, t["mid"]), (closed, t["track"])):
+        if val:
+            a1 = a0 + 2 * math.pi * val / tot
+            b.append(f'<path d="{arc(cx, cy, r0, r1, a0, a1 - 1e-6)}" fill="{col}"/>')
+            a0 = a1
+    b.append(f'<text x="{cx}" y="{cy+4}" font-size="22" class="b" text-anchor="middle">{merged/tot*100:.0f}%</text>'
+             f'<text x="{cx}" y="{cy+21}" font-size="10.5" class="mu" text-anchor="middle">merged</text>')
+    lx0 = cx - 96
+    for lab, col in ((f"merged {merged}", t["gold"]), (f"open {opened}", t["mid"]), (f"closed {closed}", t["track"])):
+        b.append(f'<rect x="{lx0}" y="{cy+92}" width="9" height="9" rx="2" fill="{col}"/>'
+                 f'<text x="{lx0+13}" y="{cy+100}" font-size="10.5" class="mu">{lab}</text>')
+        lx0 += 22 + len(lab) * 5.6
     return svg(H, "".join(b), t, "Languages: " + ", ".join(f"{k} {v*100:.0f}%" for k, v, _ in rows))
 
 
@@ -514,7 +536,7 @@ def card_activity(s, t):
     vals = sorted(v for _, v in cal if v)
     q = [vals[int(len(vals) * p)] for p in (.25, .5, .75)] if vals else [1, 2, 3]
     lvl = lambda v: 0 if not v else 1 + sum(v > x for x in q)
-    b = [head("Contribution activity", f'{fmt(s["year_total"])} commits in the last 12 months, private repos included')]
+    b = [head("Contribution activity", f'{fmt(s["year_total"])} of my commits in the last 12 months, private repos included')]
     gx, gy = 62, 100
     seen = set()
     for i, (d, v) in enumerate(cal):
@@ -533,7 +555,7 @@ def card_activity(s, t):
     b.append(f'<text x="{lx+5*(cell+gap)+4}" y="{ly+10}" font-size="10" class="mu">more</text>')
     bd = s["busiest"]
     stats = [(f'{s["active_days"]}', "active days"), (f'{s["longest"]} days', "longest streak"),
-             (f'{s["current"]} days', "current streak"),
+             (f'{s["prs_year"]}', "PRs opened · last 12 months"),
              (f'{bd[1]}' if bd else "0", "busiest day" + (f' · {bd[0].strftime("%b %d")}' if bd else ""))]
     sw = (W - 64) / 4
     for i, (v, lab) in enumerate(stats):
